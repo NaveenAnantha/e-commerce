@@ -254,3 +254,4 @@ export const sendPaymentConfirmationEmail = async (customerEmail, order) => {
   }
 };
 
+

@@ -22,11 +22,18 @@ export const verifyPaymentValidation = [
 const verifyPaymentSignature = (razorpay_order_id, razorpay_payment_id, razorpay_signature) => {
   const body = razorpay_order_id + '|' + razorpay_payment_id;
   const expectedSignature = crypto
-    .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+    .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET || '')
     .update(body.toString())
     .digest('hex');
 
-  return expectedSignature === razorpay_signature;
+  try {
+    const expBuf = Buffer.from(expectedSignature);
+    const sigBuf = Buffer.from(razorpay_signature || '');
+    if (expBuf.length !== sigBuf.length) return false;
+    return crypto.timingSafeEqual(expBuf, sigBuf);
+  } catch (e) {
+    return false;
+  }
 };
 
 // Verify payment
@@ -92,15 +99,23 @@ export const verifyPayment = async (req, res) => {
 export const webhookHandler = async (req, res) => {
   try {
     const signature = req.headers['x-razorpay-signature'];
-    const body = JSON.stringify(req.body);
 
-    // Verify webhook signature
+    // Use webhook secret if provided, otherwise fall back to key secret (not recommended)
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET || '';
+
+    // Prefer raw body (set in server middleware). If not available, fall back to stringified body.
+    const raw = req.rawBody && req.rawBody.length ? req.rawBody : Buffer.from(JSON.stringify(req.body));
+
+    // Verify webhook signature using webhook secret
     const expectedSignature = crypto
-      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-      .update(body)
+      .createHmac('sha256', webhookSecret)
+      .update(raw)
       .digest('hex');
 
-    if (signature !== expectedSignature) {
+    // Use timingSafeEqual for comparison
+    const sigBuf = Buffer.from(signature || '');
+    const expBuf = Buffer.from(expectedSignature);
+    if (sigBuf.length === 0 || sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
       console.error('Invalid webhook signature');
       return res.status(400).json({ error: 'Invalid signature' });
     }

@@ -38,13 +38,31 @@ app.use(corsMiddleware);
 app.use(loggingMiddleware);
 app.use(requestIdMiddleware);
 app.use(rateLimitMiddleware);
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true }));
+// Capture raw body for signature verification (webhooks)
+app.use(express.json({
+  limit: '10mb',
+  verify: (req, res, buf) => {
+    try {
+      req.rawBody = buf;
+    } catch (e) {
+      // ignore
+    }
+  }
+}));
 
-// Serve static files (for uploads)
+app.use(express.urlencoded({
+  extended: true,
+  verify: (req, res, buf) => {
+    try {
+      req.rawBody = buf;
+    } catch (e) {
+      // ignore
+    }
+  }
+}));
+
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-// Health check endpoint
 app.get('/health', (req, res) => {
   res.status(200).json({
     success: true,
@@ -70,16 +88,14 @@ app.use(notFound);
 app.use(errorHandler);
 
 // Initialize database and start server
+let server;
+let isShuttingDown = false;
 const startServer = async () => {
   try {
-    // Initialize database tables
     await initializeDatabase();
-    
-    // Create default admin user
+
     await createDefaultAdmin();
-    
-    // Start server
-    app.listen(PORT, () => {
+    server = app.listen(PORT, () => {
       console.log(`🚀 E-Commerce API server running on port ${PORT}`);
       console.log(`📊 Environment: ${process.env.NODE_ENV || 'development'}`);
       console.log(`🔗 Health check: http://localhost:${PORT}/health`);
@@ -91,30 +107,40 @@ const startServer = async () => {
   }
 };
 
-// Handle unhandled promise rejections
 process.on('unhandledRejection', (err, promise) => {
   console.error('Unhandled Promise Rejection:', err);
   process.exit(1);
 });
 
-// Handle uncaught exceptions
 process.on('uncaughtException', (err) => {
   console.error('Uncaught Exception:', err);
   process.exit(1);
 });
-
-// Graceful shutdown
 process.on('SIGTERM', () => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
   console.log('SIGTERM received. Shutting down gracefully...');
-  process.exit(0);
+  if (server && typeof server.close === 'function') {
+    server.close(() => process.exit(0));
+    
+    setTimeout(() => process.exit(0), 5000).unref();
+  } else {
+    process.exit(0);
+  }
 });
 
 process.on('SIGINT', () => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
   console.log('SIGINT received. Shutting down gracefully...');
-//   process.exit(0);
+  if (server && typeof server.close === 'function') {
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  } else {
+    process.exit(0);
+  }
 });
 
-// Start the server
 startServer();
 
 export default app;

@@ -67,14 +67,23 @@ export const createOrder = async (req, res) => {
     }
 
     // Create Razorpay order
-    const razorpayOrder = await razorpay.orders.create({
-      amount: Math.round(totalAmount * 100), // Convert to paise
-      currency: 'INR',
-      receipt: `order_${Date.now()}`,
-      notes: {
-        customer_id: customerId.toString()
-      }
-    });
+    let razorpayOrder;
+    try {
+      razorpayOrder = await razorpay.orders.create({
+        amount: Math.round(totalAmount * 100), // Convert to paise
+        currency: 'INR',
+        receipt: `order_${Date.now()}`,
+        notes: {
+          customer_id: customerId.toString()
+        }
+      });
+    } catch (rpErr) {
+      console.error('Razorpay create order error:', rpErr);
+      // Surface helpful message for auth failures
+      const desc = (rpErr && rpErr.error && rpErr.error.description) ? rpErr.error.description : rpErr.message || 'Razorpay error';
+      const statusCode = rpErr.statusCode || 500;
+      return error(res, `Failed to create Razorpay order: ${desc}`, statusCode);
+    }
 
     // Create order in database
     const orderId = await Order.create({

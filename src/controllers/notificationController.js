@@ -6,13 +6,20 @@ import nodemailer from 'nodemailer';
 
 // Email configuration
 const createEmailTransporter = () => {
-  return nodemailer.createTransporter({
-    host: process.env.SMTP_HOST,
-    port: process.env.SMTP_PORT,
-    secure: false,
+  // Prefer EMAIL_* env vars, fall back to SMTP_* for compatibility
+  const host = process.env.EMAIL_HOST || process.env.SMTP_HOST;
+  const port = Number(process.env.EMAIL_PORT || process.env.SMTP_PORT) || 587;
+  const secure = (process.env.EMAIL_SECURE === 'true' || process.env.EMAIL_SECURE === '1') || (process.env.SMTP_SECURE === 'true' || process.env.SMTP_SECURE === '1');
+  const user = process.env.EMAIL_USER || process.env.SMTP_USER;
+  const pass = process.env.EMAIL_PASS || process.env.SMTP_PASS;
+
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure,
     auth: {
-      user: process.env.SMTP_USER,
-      pass: process.env.SMTP_PASS
+      user,
+      pass
     }
   });
 };
@@ -109,10 +116,10 @@ export const submitContactForm = async (req, res) => {
     // Send email to admin
     try {
       const transporter = createEmailTransporter();
-      
-      const mailOptions = {
-        from: process.env.SMTP_USER,
-        to: process.env.ADMIN_EMAIL,
+
+      const adminMailOptions = {
+        from: process.env.FROM_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_USER,
+        to: process.env.ADMIN_EMAIL || process.env.EMAIL_USER || process.env.SMTP_USER,
         subject: `New Contact Form Submission - ${name}`,
         html: `
           <h2>New Contact Form Submission</h2>
@@ -125,11 +132,39 @@ export const submitContactForm = async (req, res) => {
         `
       };
 
-      await transporter.sendMail(mailOptions);
-      console.log('Contact form email sent successfully');
+      // Send notification to admin (best-effort)
+      try {
+        await transporter.sendMail(adminMailOptions);
+        console.log('Contact form email sent to admin successfully');
+      } catch (adminErr) {
+        console.error('Failed to send contact form email to admin:', adminErr);
+      }
+
+      // Send acknowledgement email to the user who submitted the form
+      const userMailOptions = {
+        from: process.env.FROM_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_USER,
+        to: email,
+        subject: 'We received your message',
+        html: `
+          <p>Hi ${name || 'there'},</p>
+          <p>Thanks for contacting us. We have received your message and will get back to you shortly.</p>
+          <hr>
+          <p><strong>Your message:</strong></p>
+          <p>${message.replace(/\n/g, '<br>')}</p>
+          <p>If you need an immediate response, please reply to this email.</p>
+          <p>Regards,<br/>Support Team</p>
+        `
+      };
+
+      try {
+        await transporter.sendMail(userMailOptions);
+        console.log('Acknowledgement email sent to user successfully');
+      } catch (userErr) {
+        console.error('Failed to send acknowledgement email to user:', userErr);
+      }
     } catch (emailError) {
-      console.error('Failed to send contact form email:', emailError);
-      // Don't fail the request if email fails
+      console.error('Failed to prepare/send contact emails:', emailError);
+      // don't fail the request for mail problems
     }
 
     return success(res, { messageId }, 'Contact form submitted successfully', 201);
@@ -190,7 +225,7 @@ export const sendOrderConfirmationEmail = async (customerEmail, order) => {
     const transporter = createEmailTransporter();
     
     const mailOptions = {
-      from: process.env.SMTP_USER,
+      from: process.env.FROM_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_USER,
       to: customerEmail,
       subject: `Order Confirmation - Order #${order.id}`,
       html: `
@@ -228,7 +263,7 @@ export const sendPaymentConfirmationEmail = async (customerEmail, order) => {
     const transporter = createEmailTransporter();
     
     const mailOptions = {
-      from: process.env.SMTP_USER,
+      from: process.env.FROM_EMAIL || process.env.EMAIL_FROM || process.env.SMTP_USER,
       to: customerEmail,
       subject: `Payment Confirmation - Order #${order.id}`,
       html: `
